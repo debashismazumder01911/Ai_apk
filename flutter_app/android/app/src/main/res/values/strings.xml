@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="archer_accessibility_description">Enables Personal AI Agent (Archer AI mode) to read visible screen labels, tap buttons, scroll, type text, and run navigation actions only when you give a voice or text command.</string>
+</resources>

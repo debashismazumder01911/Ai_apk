@@ -1,0 +1,4 @@
+# pubspec.yaml-এর dependencies: এর নিচে যোগ করুন (যেগুলো আগে থেকে আছে সেগুলো আবার দেবেন না)
+  permission_handler: ^11.3.1
+  speech_to_text: ^7.0.0
+  flutter_tts: ^4.2.0

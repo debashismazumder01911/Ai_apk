@@ -1,0 +1,120 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "flutter_app/**"
+      - ".github/workflows/build-android-apk.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Fill missing Android Gradle wrapper and launcher icons
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          flutter create --platforms=android --org com.personalai --project-name personal_ai_agent "$TMP_DIR/scaffold"
+          mkdir -p android/gradle/wrapper android/app/src/main/res
+          for f in gradlew gradlew.bat; do
+            if [ ! -f "android/$f" ] && [ -f "$TMP_DIR/scaffold/android/$f" ]; then
+              cp "$TMP_DIR/scaffold/android/$f" "android/$f"
+              chmod +x "android/$f" 2>/dev/null || true
+            fi
+          done
+          if [ ! -f "android/gradle/wrapper/gradle-wrapper.jar" ]; then
+            cp -rn "$TMP_DIR/scaffold/android/gradle/wrapper/." "android/gradle/wrapper/"
+          fi
+          for dir in "$TMP_DIR/scaffold/android/app/src/main/res"/mipmap-*; do
+            base="$(basename "$dir")"
+            if [ ! -d "android/app/src/main/res/$base" ]; then
+              cp -r "$dir" "android/app/src/main/res/$base"
+            fi
+          done
+          rm -rf "$TMP_DIR"
+
+      - name: Decode google-services.json from secret if provided
+        if: env.GOOGLE_SERVICES_JSON != ''
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          echo "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json
+
+      - name: Install Flutter dependencies
+        run: |
+          flutter --version
+          flutter pub get
+
+      - name: Build release APK
+        run: |
+          DART_DEFINES=""
+          if [ -n "${{ secrets.FIREBASE_ANDROID_API_KEY }}" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=FIREBASE_ANDROID_API_KEY=${{ secrets.FIREBASE_ANDROID_API_KEY }}"
+          fi
+          if [ -n "${{ secrets.FIREBASE_ANDROID_APP_ID }}" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=FIREBASE_ANDROID_APP_ID=${{ secrets.FIREBASE_ANDROID_APP_ID }}"
+          fi
+          flutter build apk --release $DART_DEFINES
+          ls -lh build/app/outputs/flutter-apk/
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/Personal-AI-Agent-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Personal-AI-Agent-APK
+          path: flutter_app/build/app/outputs/flutter-apk/Personal-AI-Agent-release.apk
+          retention-days: 30
+
+      - name: Determine release tag
+        id: tag
+        run: |
+          INPUT_TAG="${{ github.event.inputs.release_tag }}"
+          if [ -n "$INPUT_TAG" ]; then
+            echo "name=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+          else
+            VERSION="$(grep '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | cut -d'+' -f1)"
+            echo "name=v${VERSION:-1.0.0}-build.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "Personal AI Agent ${{ steps.tag.outputs.name }}"
+          body: |
+            Automated Android release APK build for **Personal AI Agent** (commit `${{ github.sha }}`).
+
+            Download **Personal-AI-Agent-release.apk** and install it on your Android device (Android 7.0+ / API 24+).
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          files: flutter_app/build/app/outputs/flutter-apk/Personal-AI-Agent-release.apk
